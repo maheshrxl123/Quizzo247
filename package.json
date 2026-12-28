@@ -1,0 +1,24 @@
+{
+  "name": "quizom",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Quizom — Competitive Examination Preparation & Online Assessment Platform (Phase 0 Foundation)",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=@quizom/server",
+    "dev:web": "npm run dev --workspace=@quizom/web",
+    "dev:server": "npm run dev --workspace=@quizom/server",
+    "build": "npm run build --workspace=@quizom/shared && npm run build --workspace=@quizom/server && npm run build --workspace=@quizom/web",
+    "build:shared": "npm run build --workspace=@quizom/shared",
+    "build:server": "npm run build --workspace=@quizom/server",
+    "build:web": "npm run build --workspace=@quizom/web",
+    "typecheck": "npm run typecheck --workspace=@quizom/shared && npm run typecheck --workspace=@quizom/server && npm run typecheck --workspace=@quizom/web",
+    "clean": "node -e \"const fs=require('fs'); ['packages/shared/dist','apps/server/dist','apps/web/dist'].forEach(p=>fs.rmSync(p,{recursive:true,force:true}))\""
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

@@ -1,0 +1,144 @@
+rules_version = '2';
+
+// ===============================================================
+// Quizom — Phase 0 (Foundation & Core Architecture)
+// Cloud Firestore Security Rules
+// Aligned with QUIZOM_PRD.md Section 33 (Data Model) & Section 35 (Security)
+// ===============================================================
+//
+// Assumed Data Model (Phase 0 active collections):
+//
+// Collection: users
+// Document ID: {uid} (Firebase Auth UID)
+// Access: Owner read-only; ALL client writes denied (profile updates go
+//         exclusively through backend API /api/v1/auth/sync-profile via
+//         Firebase Admin SDK to protect roles, status, createdAt, and uid).
+// Fields:
+//   - uid: string (required, immutable) - Firebase Auth UID
+//   - email: string (required, PII) - user email address
+//   - displayName: string (required, 1..120 chars) - display name
+//   - photoURL: string (optional, URL) - avatar URL
+//   - roles: list<string> (required, immutable by client) - assigned RBAC roles
+//   - status: string (required, enum: active | suspended | pending_verification, immutable by client)
+//   - targetExamId: string (optional, max 80 chars) - selected exam ID
+//   - targetExamYear: int (optional, 2024..2040) - target exam year
+//   - createdAt: string (required, ISO timestamp, immutable) - creation time
+//   - updatedAt: string (required, ISO timestamp) - last update time
+//   - lastLoginAt: string (optional, ISO timestamp) - last login time
+//
+// Server-Only Collections (NO client read or write; Admin SDK only):
+//   - system_config: Platform configuration & settings
+//   - feature_flags: Feature availability toggles
+//   - ai_providers: AI provider configs (sensitive API credentials)
+//   - ai_models: AI model definitions
+//   - ai_feature_configs: Per-feature AI routing configs
+//   - ai_usage_logs: AI token/cost usage logs
+//   - ai_request_logs: AI request/response audit logs
+//   - admin_audit_logs: Privileged action audit trail
+//   - roles: RBAC role definitions
+//   - permissions: RBAC permission definitions
+//   - role_permissions: RBAC role-to-permission mappings
+//   - user_roles: RBAC user-to-role assignments
+//
+// All other collections from QUIZOM_PRD.md Section 33 (academic structure,
+// questions, assessments, attempts, results, learning, community, gamification,
+// notifications, banners, media_assets, etc.) are intentionally denied by the
+// root default-deny rule until their respective phases are implemented.
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request is from an authenticated Firebase user
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the document path
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // ===============================================================
+    // Root Default Deny
+    // Denies all reads and writes unless explicitly permitted below.
+    // All future-phase collections remain locked down automatically.
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // User Profiles — users/{uid}
+    // Contains PII (email, displayName, photoURL). Strictly owner read-only.
+    // All client writes are denied; mutations must go through
+    // POST /api/v1/auth/sync-profile (Admin SDK) so clients cannot tamper
+    // with roles, status, createdAt, or uid.
+    // ===============================================================
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+      allow write: if false;
+    }
+
+    // ===============================================================
+    // Server-Only Collections (Admin SDK Only)
+    // Explicitly deny all client reads and writes, including subcollections.
+    // ===============================================================
+
+    // Platform Configuration
+    match /system_config/{docId=**} {
+      allow read, write: if false;
+    }
+
+    match /feature_flags/{docId=**} {
+      allow read, write: if false;
+    }
+
+    // AI Configuration & Logs (protects API keys and usage telemetry)
+    match /ai_providers/{docId=**} {
+      allow read, write: if false;
+    }
+
+    match /ai_models/{docId=**} {
+      allow read, write: if false;
+    }
+
+    match /ai_feature_configs/{docId=**} {
+      allow read, write: if false;
+    }
+
+    match /ai_usage_logs/{docId=**} {
+      allow read, write: if false;
+    }
+
+    match /ai_request_logs/{docId=**} {
+      allow read, write: if false;
+    }
+
+    // Admin Audit Logs
+    match /admin_audit_logs/{docId=**} {
+      allow read, write: if false;
+    }
+
+    // RBAC Tables (prevents client enumeration or privilege escalation)
+    match /roles/{docId=**} {
+      allow read, write: if false;
+    }
+
+    match /permissions/{docId=**} {
+      allow read, write: if false;
+    }
+
+    match /role_permissions/{docId=**} {
+      allow read, write: if false;
+    }
+
+    match /user_roles/{docId=**} {
+      allow read, write: if false;
+    }
+  }
+}

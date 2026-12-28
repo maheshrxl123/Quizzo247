@@ -1,0 +1,68 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  /* Primary Brand: Deep Blue / Indigo (PRD Section 20.3) */
+  --color-brand-50: #eef2ff;
+  --color-brand-100: #e0e7ff;
+  --color-brand-200: #c7d2fe;
+  --color-brand-500: #6366f1;
+  --color-brand-600: #4f46e5;
+  --color-brand-700: #4338ca;
+  --color-brand-800: #3730a3;
+  --color-brand-900: #1e1b4b;
+}
+
+:root {
+  --qz-bg: #f8fafc;
+  --qz-surface: #ffffff;
+  --qz-surface-muted: #f1f5f9;
+  --qz-border: #e2e8f0;
+  --qz-text: #0f172a;
+  --qz-text-muted: #475569;
+  --qz-text-subtle: #64748b;
+  --qz-ring: #4f46e5;
+}
+
+.dark {
+  --qz-bg: #020617;
+  --qz-surface: #0f172a;
+  --qz-surface-muted: #1e293b;
+  --qz-border: #1e293b;
+  --qz-text: #f8fafc;
+  --qz-text-muted: #cbd5e1;
+  --qz-text-subtle: #94a3b8;
+  --qz-ring: #818cf8;
+}
+
+html {
+  background-color: var(--qz-bg);
+  color: var(--qz-text);
+}
+
+body {
+  background-color: var(--qz-bg);
+  color: var(--qz-text);
+  /* English + Hindi (Devanagari) friendly readable stack (PRD Section 20.4) */
+  font-family:
+    Inter, "Noto Sans", "Noto Sans Devanagari", ui-sans-serif, system-ui, -apple-system,
+    BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  line-height: 1.5;
+}
+
+:focus-visible {
+  outline: 2px solid var(--qz-ring);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
