@@ -56,7 +56,8 @@ if (!parsed.success) {
 export const env: AppEnv = parsed.data;
 
 export function getAllowedOrigins(): string[] {
-  const sources = [env.CORS_ORIGIN, env.APP_URL, 'http://localhost:5173']
+  const vercelUrl = process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '';
+  const sources = [env.CORS_ORIGIN, env.APP_URL, vercelUrl, 'http://localhost:5173']
     .join(',')
     .split(',')
     .map((o) => o.trim().replace(/\/+$/, ''))
