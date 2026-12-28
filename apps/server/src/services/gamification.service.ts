@@ -58,30 +58,6 @@ export function computeLevel(xp: number): { level: GamificationLevel; nextLevelX
   return { level: 'Bronze', nextLevelXp: 150 };
 }
 
-const STORE_ITEMS: readonly StoreItem[] = [
-  {
-    id: 'store-profile-badge',
-    title: 'Scholar Profile Badge',
-    description: 'Unlock the Scholar emblem next to your name in Community discussions.',
-    costXp: 100,
-    available: true,
-  },
-  {
-    id: 'store-revision-pack',
-    title: 'Formula Revision Pack',
-    description: 'Unlock downloadable quick-reference formula sheets for Quantitative Aptitude.',
-    costXp: 250,
-    available: true,
-  },
-  {
-    id: 'store-streak-shield',
-    title: 'Streak Shield',
-    description: 'Protects your daily preparation streak for one missed day.',
-    costXp: 400,
-    available: true,
-  },
-];
-
 interface StoredUserStats {
   userId: string;
   displayName: string;
@@ -92,29 +68,6 @@ interface StoredUserStats {
   perfectScores: number;
 }
 
-const memoryStats = new Map<string, StoredUserStats>([
-  ['seed-1', { userId: 'seed-1', displayName: 'Ananya Verma', xp: 1420, streakDays: 12, testsCompleted: 14, perfectScores: 2 }],
-  ['seed-2', { userId: 'seed-2', displayName: 'Vikram Singh', xp: 880, streakDays: 7, testsCompleted: 9, perfectScores: 1 }],
-  ['seed-3', { userId: 'seed-3', displayName: 'Rohan Kulkarni', xp: 410, streakDays: 4, testsCompleted: 5, perfectScores: 0 }],
-]);
-const memoryTx: XPTransaction[] = [];
-
-function getOrCreateStats(user: Pick<UserProfile, 'uid' | 'displayName' | 'email'>): StoredUserStats {
-  let stats = memoryStats.get(user.uid);
-  if (!stats) {
-    stats = {
-      userId: user.uid,
-      displayName: user.displayName || user.email.split('@')[0] || 'Student',
-      xp: 0,
-      streakDays: 0,
-      testsCompleted: 0,
-      perfectScores: 0,
-    };
-    memoryStats.set(user.uid, stats);
-  }
-  return stats;
-}
-
 export const gamificationService = {
   async awardXp(
     user: Pick<UserProfile, 'uid' | 'displayName' | 'email'>,
@@ -122,16 +75,32 @@ export const gamificationService = {
     reason: string,
     opts?: { completedTest?: boolean; isPerfectScore?: boolean },
   ): Promise<XPTransaction> {
-    const stats = getOrCreateStats(user);
-    const today = new Date().toISOString().slice(0, 10);
+    const db = getFirestoreDb();
+    if (!db) throw Errors.databaseUnavailable('Cloud Firestore is not configured on the server.');
 
-    if (stats.lastActiveDate !== today) {
-      stats.streakDays += 1;
-      stats.lastActiveDate = today;
-    }
-    stats.xp = Math.max(0, stats.xp + amount);
-    if (opts?.completedTest) stats.testsCompleted += 1;
-    if (opts?.isPerfectScore) stats.perfectScores += 1;
+    const statsRef = db.collection(COLLECTIONS.LEADERBOARD_ENTRIES).doc(user.uid);
+    const snap = await statsRef.get();
+    const prev: StoredUserStats = snap.exists
+      ? (snap.data() as StoredUserStats)
+      : {
+          userId: user.uid,
+          displayName: user.displayName || user.email.split('@')[0] || 'Student',
+          xp: 0,
+          streakDays: 0,
+          testsCompleted: 0,
+          perfectScores: 0,
+        };
+
+    const today = new Date().toISOString().slice(0, 10);
+    const nextStats: StoredUserStats = {
+      ...prev,
+      displayName: user.displayName || prev.displayName,
+      xp: Math.max(0, prev.xp + amount),
+      streakDays: prev.lastActiveDate !== today ? prev.streakDays + 1 : prev.streakDays,
+      lastActiveDate: today,
+      testsCompleted: prev.testsCompleted + (opts?.completedTest ? 1 : 0),
+      perfectScores: prev.perfectScores + (opts?.isPerfectScore ? 1 : 0),
+    };
 
     const tx: XPTransaction = {
       id: `xp-${crypto.randomUUID().slice(0, 8)}`,
@@ -140,18 +109,41 @@ export const gamificationService = {
       reason,
       createdAt: new Date().toISOString(),
     };
-    memoryTx.unshift(tx);
-    if (memoryTx.length > 500) memoryTx.pop();
 
-    const db = getFirestoreDb();
-    if (db) {
-      await db.collection(COLLECTIONS.XP_TRANSACTIONS).doc(tx.id).set(tx).catch(() => undefined);
-    }
+    await Promise.all([
+      statsRef.set(nextStats),
+      db.collection(COLLECTIONS.XP_TRANSACTIONS).doc(tx.id).set(tx),
+    ]);
     return tx;
   },
 
   async getProfile(user: UserProfile): Promise<UserGamificationProfile> {
-    const stats = getOrCreateStats(user);
+    const db = getFirestoreDb();
+    let stats: StoredUserStats = {
+      userId: user.uid,
+      displayName: user.displayName || user.email.split('@')[0] || 'Student',
+      xp: 0,
+      streakDays: 0,
+      testsCompleted: 0,
+      perfectScores: 0,
+    };
+    let recentTransactions: XPTransaction[] = [];
+
+    if (db) {
+      const [statsSnap, txSnap] = await Promise.all([
+        db.collection(COLLECTIONS.LEADERBOARD_ENTRIES).doc(user.uid).get(),
+        db
+          .collection(COLLECTIONS.XP_TRANSACTIONS)
+          .where('userId', '==', user.uid)
+          .orderBy('createdAt', 'desc')
+          .limit(10)
+          .get()
+          .catch(() => null),
+      ]);
+      if (statsSnap.exists) stats = statsSnap.data() as StoredUserStats;
+      if (txSnap) recentTransactions = txSnap.docs.map((d: { data: () => unknown }) => d.data() as XPTransaction);
+    }
+
     const { level, nextLevelXp } = computeLevel(stats.xp);
     const achievements: AchievementItem[] = [
       {
@@ -193,38 +185,60 @@ export const gamificationService = {
       streakDays: stats.streakDays,
       testsCompleted: stats.testsCompleted,
       achievements,
-      recentTransactions: memoryTx.filter((t) => t.userId === user.uid).slice(0, 10),
+      recentTransactions,
     };
   },
 
-  getLeaderboard(): LeaderboardEntry[] {
-    return Array.from(memoryStats.values())
-      .sort((a, b) => b.xp - a.xp)
-      .slice(0, 10)
-      .map((s, idx) => ({
+  async getLeaderboard(): Promise<LeaderboardEntry[]> {
+    const db = getFirestoreDb();
+    if (!db) return [];
+    const snap = await db
+      .collection(COLLECTIONS.LEADERBOARD_ENTRIES)
+      .orderBy('xp', 'desc')
+      .limit(10)
+      .get();
+    return snap.docs.map((d: { data: () => unknown }, idx: number) => {
+      const s = d.data() as StoredUserStats;
+      return {
         rank: idx + 1,
         userId: s.userId,
         displayName: s.displayName,
         level: computeLevel(s.xp).level,
         xp: s.xp,
         streakDays: s.streakDays,
-      }));
+      };
+    });
   },
 
-  listStoreItems(): readonly StoreItem[] {
-    return STORE_ITEMS;
+  async listStoreItems(): Promise<StoreItem[]> {
+    const db = getFirestoreDb();
+    if (!db) return [];
+    const snap = await db.collection(COLLECTIONS.STORE_ITEMS).where('available', '==', true).get();
+    return snap.docs.map((d: { data: () => unknown }) => d.data() as StoreItem);
   },
 
   async redeemStoreItem(user: UserProfile, itemId: string): Promise<{ remainingXp: number; item: StoreItem }> {
-    const item = STORE_ITEMS.find((i) => i.id === itemId && i.available);
-    if (!item) throw Errors.notFound('Store item not found.');
+    const db = getFirestoreDb();
+    if (!db) throw Errors.databaseUnavailable('Cloud Firestore is not configured on the server.');
 
-    const stats = getOrCreateStats(user);
-    if (stats.xp < item.costXp) {
-      throw Errors.conflict(`Insufficient XP. Need ${item.costXp} XP, you have ${stats.xp} XP.`);
+    const itemSnap = await db.collection(COLLECTIONS.STORE_ITEMS).doc(itemId).get();
+    if (!itemSnap.exists) throw Errors.notFound('Store item not found.');
+    const item = itemSnap.data() as StoreItem;
+    if (!item.available) throw Errors.conflict('Store item is not currently available.');
+
+    const statsSnap = await db.collection(COLLECTIONS.LEADERBOARD_ENTRIES).doc(user.uid).get();
+    const currentXp = statsSnap.exists ? ((statsSnap.data() as StoredUserStats).xp ?? 0) : 0;
+    if (currentXp < item.costXp) {
+      throw Errors.conflict(`Insufficient XP. Need ${item.costXp} XP, you have ${currentXp} XP.`);
     }
 
     await this.awardXp(user, -item.costXp, `Redeemed: ${item.title}`);
-    return { remainingXp: stats.xp, item };
+    await db.collection(COLLECTIONS.STORE_REDEMPTIONS).add({
+      userId: user.uid,
+      itemId: item.id,
+      costXp: item.costXp,
+      redeemedAt: new Date().toISOString(),
+    });
+    return { remainingXp: currentXp - item.costXp, item };
   },
 };

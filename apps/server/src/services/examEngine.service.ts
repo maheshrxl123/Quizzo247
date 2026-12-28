@@ -325,7 +325,7 @@ export const examEngineService = {
         marksAwarded = -key.negativeMarks;
 
         if (user) {
-          void studentService.recordMistake(user.uid, q.id, selected);
+          void studentService.recordMistake(user.uid, q.id, selected).catch(() => undefined);
         }
       }
 
@@ -383,10 +383,12 @@ export const examEngineService = {
 
     if (user) {
       const xpEarned = 25 + correct * 10 + (percentage === 100 ? 50 : 0);
-      void gamificationService.awardXp(user, xpEarned, `Completed: ${session.title}`, {
-        completedTest: true,
-        isPerfectScore: percentage === 100,
-      });
+      void gamificationService
+        .awardXp(user, xpEarned, `Completed: ${session.title}`, {
+          completedTest: true,
+          isPerfectScore: percentage === 100,
+        })
+        .catch(() => undefined);
     }
 
     const db = getFirestoreDb();

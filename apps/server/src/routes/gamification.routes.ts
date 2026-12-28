@@ -13,12 +13,20 @@ gamificationRouter.get('/profile', requireAuth, async (req, res, next) => {
   }
 });
 
-gamificationRouter.get('/leaderboard', (_req, res) => {
-  sendSuccess(_req, res, { entries: gamificationService.getLeaderboard() });
+gamificationRouter.get('/leaderboard', async (req, res, next) => {
+  try {
+    sendSuccess(req, res, { entries: await gamificationService.getLeaderboard() });
+  } catch (err) {
+    next(err);
+  }
 });
 
-gamificationRouter.get('/store', (_req, res) => {
-  sendSuccess(_req, res, { items: gamificationService.listStoreItems() });
+gamificationRouter.get('/store', async (req, res, next) => {
+  try {
+    sendSuccess(req, res, { items: await gamificationService.listStoreItems() });
+  } catch (err) {
+    next(err);
+  }
 });
 
 gamificationRouter.post('/store/:itemId/redeem', requireAuth, async (req, res, next) => {

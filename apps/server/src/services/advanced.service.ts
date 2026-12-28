@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { UserProfile } from '@quizom/shared';
 import { Errors } from '../lib/errors.js';
+import { getFirestoreDb } from '../lib/firebase.js';
 import { adminService } from './admin.service.js';
 import { gamificationService } from './gamification.service.js';
 
@@ -48,74 +49,17 @@ export interface PushSubscriptionRecord {
   createdAt: string;
 }
 
-const memoryBattles = new Map<string, BattleRoom>([
-  [
-    'battle-ssc-1',
-    {
-      id: 'battle-ssc-1',
-      title: 'SSC CGL Speed Challenge',
-      quizId: 'quiz-ssc-cgl-starter',
-      createdByUid: 'seed-1',
-      createdByName: 'Ananya Verma',
-      participants: [{ uid: 'seed-1', name: 'Ananya Verma', score: 6 }],
-      status: 'open',
-      createdAt: '2026-12-28T10:00:00.000Z',
-    },
-  ],
-]);
-
-const memoryInstitutions = new Map<string, InstitutionRecord>([
-  [
-    'inst-demo',
-    {
-      id: 'inst-demo',
-      name: 'Apex Competitive Academy',
-      code: 'APEX2027',
-      contactEmail: 'admin@apexacademy.example',
-      studentCount: 120,
-      active: true,
-      createdAt: '2026-12-25T09:00:00.000Z',
-    },
-  ],
-]);
-
-const memoryPlans = new Map<string, PlanRecord>([
-  [
-    'plan-free',
-    {
-      id: 'plan-free',
-      name: 'Free Aspirant',
-      description: 'Access public practice questions, daily quizzes, and community discussions.',
-      priceInr: 0,
-      billingCycle: 'monthly',
-      active: true,
-    },
-  ],
-  [
-    'plan-pro',
-    {
-      id: 'plan-pro',
-      name: 'Pro Series (Infrastructure Ready)',
-      description: 'Reserved plan configuration for future payment gateway integration.',
-      priceInr: 299,
-      billingCycle: 'monthly',
-      active: false,
-    },
-  ],
-]);
-
-const memoryCoupons = new Map<string, CouponRecord>();
-const memoryPushSubs = new Map<string, PushSubscriptionRecord>();
-
 export const advancedService = {
-  // --------- Battles ---------
-  listBattles(): BattleRoom[] {
-    return Array.from(memoryBattles.values()).sort((a, b) =>
-      b.createdAt.localeCompare(a.createdAt),
-    );
+  async listBattles(): Promise<BattleRoom[]> {
+    const db = getFirestoreDb();
+    if (!db) return [];
+    const snap = await db.collection('battles').orderBy('createdAt', 'desc').get();
+    return snap.docs.map((d: { data: () => unknown }) => d.data() as BattleRoom);
   },
 
-  createBattle(title: string, quizId: string, user: UserProfile): BattleRoom {
+  async createBattle(title: string, quizId: string, user: UserProfile): Promise<BattleRoom> {
+    const db = getFirestoreDb();
+    if (!db) throw Errors.databaseUnavailable('Cloud Firestore is not configured on the server.');
     const room: BattleRoom = {
       id: `battle-${crypto.randomUUID().slice(0, 8)}`,
       title,
@@ -126,26 +70,35 @@ export const advancedService = {
       status: 'open',
       createdAt: new Date().toISOString(),
     };
-    memoryBattles.set(room.id, room);
+    await db.collection('battles').doc(room.id).set(room);
     return room;
   },
 
-  joinBattle(id: string, user: UserProfile): BattleRoom {
-    const room = memoryBattles.get(id);
-    if (!room) throw Errors.notFound('Battle room not found.');
+  async joinBattle(id: string, user: UserProfile): Promise<BattleRoom> {
+    const db = getFirestoreDb();
+    if (!db) throw Errors.databaseUnavailable('Cloud Firestore is not configured on the server.');
+    const ref = db.collection('battles').doc(id);
+    const snap = await ref.get();
+    if (!snap.exists) throw Errors.notFound('Battle room not found.');
+    const room = snap.data() as BattleRoom;
     if (!room.participants.some((p) => p.uid === user.uid)) {
       room.participants.push({ uid: user.uid, name: user.displayName || user.email });
     }
     if (room.participants.length >= 2) room.status = 'active';
+    await ref.set(room);
     return room;
   },
 
-  // --------- Institutions ---------
-  listInstitutions(): InstitutionRecord[] {
-    return Array.from(memoryInstitutions.values());
+  async listInstitutions(): Promise<InstitutionRecord[]> {
+    const db = getFirestoreDb();
+    if (!db) return [];
+    const snap = await db.collection('institutions').get();
+    return snap.docs.map((d: { data: () => unknown }) => d.data() as InstitutionRecord);
   },
 
-  createInstitution(input: { name: string; code: string; contactEmail: string }): InstitutionRecord {
+  async createInstitution(input: { name: string; code: string; contactEmail: string }): Promise<InstitutionRecord> {
+    const db = getFirestoreDb();
+    if (!db) throw Errors.databaseUnavailable('Cloud Firestore is not configured on the server.');
     const rec: InstitutionRecord = {
       id: `inst-${crypto.randomUUID().slice(0, 8)}`,
       name: input.name,
@@ -155,21 +108,28 @@ export const advancedService = {
       active: true,
       createdAt: new Date().toISOString(),
     };
-    memoryInstitutions.set(rec.id, rec);
+    await db.collection('institutions').doc(rec.id).set(rec);
     return rec;
   },
 
-  // --------- Subscriptions & Coupons (Infrastructure Only) ---------
-  listPlans(activeOnly = false): PlanRecord[] {
-    const all = Array.from(memoryPlans.values());
-    return activeOnly ? all.filter((p) => p.active) : all;
+  async listPlans(activeOnly = false): Promise<PlanRecord[]> {
+    const db = getFirestoreDb();
+    if (!db) return [];
+    const snap = await db.collection('plans').get();
+    const all = snap.docs.map((d: { data: () => unknown }) => d.data() as PlanRecord);
+    return activeOnly ? all.filter((p: PlanRecord) => p.active) : all;
   },
 
-  listCoupons(): CouponRecord[] {
-    return Array.from(memoryCoupons.values());
+  async listCoupons(): Promise<CouponRecord[]> {
+    const db = getFirestoreDb();
+    if (!db) return [];
+    const snap = await db.collection('coupons').get();
+    return snap.docs.map((d: { data: () => unknown }) => d.data() as CouponRecord);
   },
 
-  createCoupon(code: string, discountPercent: number): CouponRecord {
+  async createCoupon(code: string, discountPercent: number): Promise<CouponRecord> {
+    const db = getFirestoreDb();
+    if (!db) throw Errors.databaseUnavailable('Cloud Firestore is not configured on the server.');
     const rec: CouponRecord = {
       id: `cpn-${crypto.randomUUID().slice(0, 8)}`,
       code: code.toUpperCase(),
@@ -177,32 +137,39 @@ export const advancedService = {
       active: true,
       createdAt: new Date().toISOString(),
     };
-    memoryCoupons.set(rec.id, rec);
+    await db.collection('coupons').doc(rec.id).set(rec);
     return rec;
   },
 
-  // --------- Push Subscriptions ---------
-  registerPushSubscription(uid: string, endpoint: string): PushSubscriptionRecord {
+  async registerPushSubscription(uid: string, endpoint: string): Promise<PushSubscriptionRecord> {
+    const db = getFirestoreDb();
+    if (!db) throw Errors.databaseUnavailable('Cloud Firestore is not configured on the server.');
     const rec: PushSubscriptionRecord = {
       uid,
       endpoint,
       createdAt: new Date().toISOString(),
     };
-    memoryPushSubs.set(`${uid}_${crypto.createHash('sha256').update(endpoint).digest('hex').slice(0, 12)}`, rec);
+    const key = `${uid}_${crypto.createHash('sha256').update(endpoint).digest('hex').slice(0, 12)}`;
+    await db.collection('push_subscriptions').doc(key).set(rec);
     return rec;
   },
 
-  // --------- Advanced Analytics ---------
   async getAnalyticsSummary() {
-    const dash = await adminService.getDashboard();
+    const [dash, battles, institutions, plans, coupons, topLearners] = await Promise.all([
+      adminService.getDashboard(),
+      this.listBattles(),
+      this.listInstitutions(),
+      this.listPlans(false),
+      this.listCoupons(),
+      gamificationService.getLeaderboard(),
+    ]);
     return {
       platform: dash,
-      battlesCount: memoryBattles.size,
-      institutionsCount: memoryInstitutions.size,
-      plansCount: memoryPlans.size,
-      couponsCount: memoryCoupons.size,
-      pushSubscriptionsCount: memoryPushSubs.size,
-      topLearners: gamificationService.getLeaderboard().slice(0, 5),
+      battlesCount: battles.length,
+      institutionsCount: institutions.length,
+      plansCount: plans.length,
+      couponsCount: coupons.length,
+      topLearners: topLearners.slice(0, 5),
       generatedAt: new Date().toISOString(),
     };
   },

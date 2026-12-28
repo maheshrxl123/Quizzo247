@@ -4,7 +4,6 @@ import dotenv from 'dotenv';
 import { z } from 'zod';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-// Load unified root .env first, then allow local override if present
 dotenv.config({ path: path.resolve(__dirname, '../../../../.env') });
 dotenv.config();
 
@@ -15,16 +14,15 @@ const EnvSchema = z.object({
   CORS_ORIGIN: z.string().optional().default(''),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
 
-  // System signing & encryption secrets (optional in dev; secure ephemeral fallback used)
   SESSION_SECRET: z.string().optional().default(''),
   AI_CONFIG_ENCRYPTION_KEY: z.string().optional().default(''),
 
-  // Optional Admin Bootstrap credentials
   ADMIN_BOOTSTRAP_EMAIL: z.string().optional().default(''),
   ADMIN_BOOTSTRAP_PASSWORD: z.string().optional().default(''),
 
-  // Firebase configuration
+  // Firebase Web & Admin configuration
   GOOGLE_APPLICATION_CREDENTIALS: z.string().optional().default(''),
+  FIREBASE_SERVICE_ACCOUNT_JSON: z.string().optional().default(''),
   FIREBASE_PROJECT_ID: z.string().optional().default(''),
   FIREBASE_API_KEY: z.string().optional().default(''),
   FIREBASE_AUTH_DOMAIN: z.string().optional().default(''),
@@ -35,13 +33,13 @@ const EnvSchema = z.object({
   FIREBASE_CLIENT_EMAIL: z.string().optional().default(''),
   FIREBASE_PRIVATE_KEY: z.string().optional().default(''),
 
-  // Cloudinary configuration for media uploads
+  // Cloudinary
   CLOUDINARY_CLOUD_NAME: z.string().optional().default(''),
   CLOUDINARY_API_KEY: z.string().optional().default(''),
   CLOUDINARY_API_SECRET: z.string().optional().default(''),
   CLOUDINARY_UPLOAD_PRESET: z.string().optional().default(''),
 
-  // Optional Gemini API key (NOT mandatory; AI providers are configured via Admin Settings)
+  // Optional Gemini API key (NOT mandatory; AI providers managed in Admin Settings)
   GEMINI_API_KEY: z.string().optional().default(''),
 });
 
@@ -66,9 +64,13 @@ export function getAllowedOrigins(): string[] {
 }
 
 export function isFirebaseEnvConfigured(): boolean {
-  const hasServiceAccountVars =
+  const hasCertVars =
     Boolean(env.FIREBASE_PROJECT_ID) &&
     Boolean(env.FIREBASE_CLIENT_EMAIL) &&
     Boolean(env.FIREBASE_PRIVATE_KEY);
-  return Boolean(env.GOOGLE_APPLICATION_CREDENTIALS) || hasServiceAccountVars;
+  return (
+    Boolean(env.FIREBASE_SERVICE_ACCOUNT_JSON) ||
+    Boolean(env.GOOGLE_APPLICATION_CREDENTIALS) ||
+    hasCertVars
+  );
 }

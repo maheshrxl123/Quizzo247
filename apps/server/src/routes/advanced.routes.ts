@@ -8,32 +8,42 @@ import { advancedService } from '../services/advanced.service.js';
 
 export const advancedRouter = Router();
 
-// Battles
-advancedRouter.get('/battles', (_req, res) => {
-  sendSuccess(_req, res, { battles: advancedService.listBattles() });
+advancedRouter.get('/battles', async (req, res, next) => {
+  try {
+    sendSuccess(req, res, { battles: await advancedService.listBattles() });
+  } catch (err) {
+    next(err);
+  }
 });
 
 advancedRouter.post(
   '/battles',
   requireAuth,
   validateBody(z.object({ title: z.string().trim().min(3).max(120), quizId: z.string().trim().min(1) })),
-  (req, res) => {
-    const { title, quizId } = req.body as { title: string; quizId: string };
-    sendSuccess(req, res, { battle: advancedService.createBattle(title, quizId, req.user!) }, 201);
+  async (req, res, next) => {
+    try {
+      const { title, quizId } = req.body as { title: string; quizId: string };
+      sendSuccess(req, res, { battle: await advancedService.createBattle(title, quizId, req.user!) }, 201);
+    } catch (err) {
+      next(err);
+    }
   },
 );
 
-advancedRouter.post('/battles/:id/join', requireAuth, (req, res, next) => {
+advancedRouter.post('/battles/:id/join', requireAuth, async (req, res, next) => {
   try {
-    sendSuccess(req, res, { battle: advancedService.joinBattle(String(req.params.id), req.user!) });
+    sendSuccess(req, res, { battle: await advancedService.joinBattle(String(req.params.id), req.user!) });
   } catch (err) {
     next(err);
   }
 });
 
-// Institutions (Admin)
-advancedRouter.get('/institutions', requireAuth, requirePermission('config:read'), (_req, res) => {
-  sendSuccess(_req, res, { institutions: advancedService.listInstitutions() });
+advancedRouter.get('/institutions', requireAuth, requirePermission('config:read'), async (req, res, next) => {
+  try {
+    sendSuccess(req, res, { institutions: await advancedService.listInstitutions() });
+  } catch (err) {
+    next(err);
+  }
 });
 
 advancedRouter.post(
@@ -47,18 +57,29 @@ advancedRouter.post(
       contactEmail: z.string().email(),
     }),
   ),
-  (req, res) => {
-    sendSuccess(req, res, { institution: advancedService.createInstitution(req.body) }, 201);
+  async (req, res, next) => {
+    try {
+      sendSuccess(req, res, { institution: await advancedService.createInstitution(req.body) }, 201);
+    } catch (err) {
+      next(err);
+    }
   },
 );
 
-// Subscription Plans & Coupons Infrastructure
-advancedRouter.get('/plans', (_req, res) => {
-  sendSuccess(_req, res, { plans: advancedService.listPlans(false) });
+advancedRouter.get('/plans', async (req, res, next) => {
+  try {
+    sendSuccess(req, res, { plans: await advancedService.listPlans(false) });
+  } catch (err) {
+    next(err);
+  }
 });
 
-advancedRouter.get('/coupons', requireAuth, requirePermission('config:read'), (_req, res) => {
-  sendSuccess(_req, res, { coupons: advancedService.listCoupons() });
+advancedRouter.get('/coupons', requireAuth, requirePermission('config:read'), async (req, res, next) => {
+  try {
+    sendSuccess(req, res, { coupons: await advancedService.listCoupons() });
+  } catch (err) {
+    next(err);
+  }
 });
 
 advancedRouter.post(
@@ -66,24 +87,30 @@ advancedRouter.post(
   requireAuth,
   requirePermission('config:manage'),
   validateBody(z.object({ code: z.string().trim().min(3).max(32), discountPercent: z.number().min(1).max(100) })),
-  (req, res) => {
-    const { code, discountPercent } = req.body as { code: string; discountPercent: number };
-    sendSuccess(req, res, { coupon: advancedService.createCoupon(code, discountPercent) }, 201);
+  async (req, res, next) => {
+    try {
+      const { code, discountPercent } = req.body as { code: string; discountPercent: number };
+      sendSuccess(req, res, { coupon: await advancedService.createCoupon(code, discountPercent) }, 201);
+    } catch (err) {
+      next(err);
+    }
   },
 );
 
-// Web Push Subscription Registry
 advancedRouter.post(
   '/push-subscriptions',
   requireAuth,
   validateBody(z.object({ endpoint: z.string().url() })),
-  (req, res) => {
-    const { endpoint } = req.body as { endpoint: string };
-    sendSuccess(req, res, { subscription: advancedService.registerPushSubscription(req.user!.uid, endpoint) }, 201);
+  async (req, res, next) => {
+    try {
+      const { endpoint } = req.body as { endpoint: string };
+      sendSuccess(req, res, { subscription: await advancedService.registerPushSubscription(req.user!.uid, endpoint) }, 201);
+    } catch (err) {
+      next(err);
+    }
   },
 );
 
-// Advanced Analytics
 advancedRouter.get('/analytics', requireAuth, requirePermission('analytics:read'), async (req, res, next) => {
   try {
     sendSuccess(req, res, await advancedService.getAnalyticsSummary());

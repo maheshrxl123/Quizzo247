@@ -7,18 +7,8 @@ import {
   type ForumReply,
   type UserProfile,
 } from '@quizom/shared';
-import { SEED_FORUM_POSTS, SEED_FORUM_REPLIES } from '../data/studentSeed.js';
 import { Errors } from '../lib/errors.js';
 import { getFirestoreDb } from '../lib/firebase.js';
-
-const memoryPosts = new Map<string, ForumPost>(SEED_FORUM_POSTS.map((p) => [p.id, { ...p }]));
-const memoryReplies = new Map<string, ForumReply[]>(
-  SEED_FORUM_POSTS.map((p) => [
-    p.id,
-    SEED_FORUM_REPLIES.filter((r) => r.postId === p.id).map((r) => ({ ...r })),
-  ]),
-);
-const memoryVotes = new Map<string, 'up' | 'down'>();
 
 export interface CreatePostInput {
   title: string;
@@ -30,32 +20,22 @@ export interface CreatePostInput {
 export const communityService = {
   async countPosts(): Promise<number> {
     const db = getFirestoreDb();
-    if (db) {
-      const snap = await db.collection(COLLECTIONS.FORUM_POSTS).get();
-      if (!snap.empty) return snap.size;
-    }
-    return memoryPosts.size;
+    if (!db) return 0;
+    const snap = await db.collection(COLLECTIONS.FORUM_POSTS).get();
+    return snap.size;
   },
 
   async listPosts(params?: { category?: DiscussionCategory; search?: string; examId?: string }): Promise<ForumPost[]> {
     const db = getFirestoreDb();
-    let posts: ForumPost[] = [];
-    if (db) {
-      const snap = await db.collection(COLLECTIONS.FORUM_POSTS).orderBy('createdAt', 'desc').get();
-      if (!snap.empty) {
-        posts = snap.docs.map((d: { data: () => unknown }) => d.data() as ForumPost);
-      }
-    }
-    if (posts.length === 0) {
-      posts = Array.from(memoryPosts.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    }
-
-    if (params?.category) posts = posts.filter((p) => p.category === params.category);
-    if (params?.examId) posts = posts.filter((p) => p.examId === params.examId);
+    if (!db) return [];
+    const snap = await db.collection(COLLECTIONS.FORUM_POSTS).orderBy('createdAt', 'desc').get();
+    let posts = snap.docs.map((d: { data: () => unknown }) => d.data() as ForumPost);
+    if (params?.category) posts = posts.filter((p: ForumPost) => p.category === params.category);
+    if (params?.examId) posts = posts.filter((p: ForumPost) => p.examId === params.examId);
     if (params?.search) {
       const q = params.search.toLowerCase();
       posts = posts.filter(
-        (p) => p.title.toLowerCase().includes(q) || p.body.toLowerCase().includes(q),
+        (p: ForumPost) => p.title.toLowerCase().includes(q) || p.body.toLowerCase().includes(q),
       );
     }
     return posts;
@@ -63,35 +43,32 @@ export const communityService = {
 
   async getPostDetail(postId: string, userId?: string): Promise<ForumPostDetail | null> {
     const db = getFirestoreDb();
-    let post: ForumPost | null = null;
-    let replies: ForumReply[] = [];
+    if (!db) return null;
+    const doc = await db.collection(COLLECTIONS.FORUM_POSTS).doc(postId).get();
+    if (!doc.exists) return null;
+    const post = doc.data() as ForumPost;
 
-    if (db) {
-      const doc = await db.collection(COLLECTIONS.FORUM_POSTS).doc(postId).get();
-      if (doc.exists) {
-        post = doc.data() as ForumPost;
-        const rSnap = await db
-          .collection(COLLECTIONS.FORUM_REPLIES)
-          .where('postId', '==', postId)
-          .get();
-        replies = rSnap.docs
-          .map((d: { data: () => unknown }) => d.data() as ForumReply)
-          .sort((a: ForumReply, b: ForumReply) => a.createdAt.localeCompare(b.createdAt));
+    const rSnap = await db
+      .collection(COLLECTIONS.FORUM_REPLIES)
+      .where('postId', '==', postId)
+      .get();
+    const replies = rSnap.docs
+      .map((d: { data: () => unknown }) => d.data() as ForumReply)
+      .sort((a: ForumReply, b: ForumReply) => a.createdAt.localeCompare(b.createdAt));
+
+    let userVote: 'up' | 'down' | null = null;
+    if (userId) {
+      const vSnap = await db.collection(COLLECTIONS.VOTES).doc(`${userId}_${postId}`).get();
+      if (vSnap.exists) {
+        userVote = (vSnap.data() as { direction?: 'up' | 'down' }).direction ?? null;
       }
     }
-
-    if (!post) {
-      post = memoryPosts.get(postId) ?? null;
-      replies = [...(memoryReplies.get(postId) ?? [])];
-    }
-
-    if (!post) return null;
-
-    const userVote = userId ? (memoryVotes.get(`${userId}_${postId}`) ?? null) : null;
     return { ...post, replies, userVote };
   },
 
   async createPost(input: CreatePostInput, user: UserProfile): Promise<ForumPost> {
+    const db = getFirestoreDb();
+    if (!db) throw Errors.databaseUnavailable('Cloud Firestore is not configured on the server.');
     const now = new Date().toISOString();
     const post: ForumPost = {
       id: `post-${crypto.randomUUID().slice(0, 8)}`,
@@ -108,18 +85,18 @@ export const communityService = {
       createdAt: now,
       updatedAt: now,
     };
-
-    const db = getFirestoreDb();
-    if (db) {
-      await db.collection(COLLECTIONS.FORUM_POSTS).doc(post.id).set(post);
-    } else {
-      memoryPosts.set(post.id, post);
-      memoryReplies.set(post.id, []);
-    }
+    await db.collection(COLLECTIONS.FORUM_POSTS).doc(post.id).set(post);
     return post;
   },
 
   async addReply(postId: string, body: string, user: UserProfile): Promise<ForumReply> {
+    const db = getFirestoreDb();
+    if (!db) throw Errors.databaseUnavailable('Cloud Firestore is not configured on the server.');
+    const postRef = db.collection(COLLECTIONS.FORUM_POSTS).doc(postId);
+    const snap = await postRef.get();
+    if (!snap.exists) throw Errors.notFound('Discussion post not found.');
+    const current = snap.data() as ForumPost;
+
     const now = new Date().toISOString();
     const reply: ForumReply = {
       id: `reply-${crypto.randomUUID().slice(0, 8)}`,
@@ -131,25 +108,8 @@ export const communityService = {
       isAccepted: false,
       createdAt: now,
     };
-
-    const db = getFirestoreDb();
-    if (db) {
-      const postRef = db.collection(COLLECTIONS.FORUM_POSTS).doc(postId);
-      const snap = await postRef.get();
-      if (!snap.exists) throw Errors.notFound('Discussion post not found.');
-      const current = snap.data() as ForumPost;
-      await db.collection(COLLECTIONS.FORUM_REPLIES).doc(reply.id).set(reply);
-      await postRef.set({ replyCount: current.replyCount + 1, updatedAt: now }, { merge: true });
-      return reply;
-    }
-
-    const post = memoryPosts.get(postId);
-    if (!post) throw Errors.notFound('Discussion post not found.');
-    const list = memoryReplies.get(postId) ?? [];
-    list.push(reply);
-    memoryReplies.set(postId, list);
-    post.replyCount = list.length;
-    post.updatedAt = now;
+    await db.collection(COLLECTIONS.FORUM_REPLIES).doc(reply.id).set(reply);
+    await postRef.set({ replyCount: current.replyCount + 1, updatedAt: now }, { merge: true });
     return reply;
   },
 
@@ -158,19 +118,18 @@ export const communityService = {
     direction: 'up' | 'down',
     userId: string,
   ): Promise<{ upvotes: number; downvotes: number; userVote: 'up' | 'down' | null }> {
-    const voteKey = `${userId}_${postId}`;
-    const previous = memoryVotes.get(voteKey) ?? null;
-
     const db = getFirestoreDb();
-    const target = db
-      ? await db
-          .collection(COLLECTIONS.FORUM_POSTS)
-          .doc(postId)
-          .get()
-          .then((s: { exists: boolean; data: () => unknown }) => (s.exists ? (s.data() as ForumPost) : null))
-      : (memoryPosts.get(postId) ?? null);
+    if (!db) throw Errors.databaseUnavailable('Cloud Firestore is not configured on the server.');
 
-    if (!target) throw Errors.notFound('Discussion post not found.');
+    const postRef = db.collection(COLLECTIONS.FORUM_POSTS).doc(postId);
+    const voteRef = db.collection(COLLECTIONS.VOTES).doc(`${userId}_${postId}`);
+    const [postSnap, voteSnap] = await Promise.all([postRef.get(), voteRef.get()]);
+    if (!postSnap.exists) throw Errors.notFound('Discussion post not found.');
+
+    const target = postSnap.data() as ForumPost;
+    const previous = voteSnap.exists
+      ? ((voteSnap.data() as { direction?: 'up' | 'down' }).direction ?? null)
+      : null;
 
     let { upvotes, downvotes } = target;
     let nextVote: 'up' | 'down' | null = direction;
@@ -186,42 +145,28 @@ export const communityService = {
       else downvotes += 1;
     }
 
-    if (nextVote) memoryVotes.set(voteKey, nextVote);
-    else memoryVotes.delete(voteKey);
+    if (nextVote) await voteRef.set({ userId, postId, direction: nextVote, updatedAt: new Date().toISOString() });
+    else await voteRef.delete();
 
-    if (db) {
-      await db.collection(COLLECTIONS.FORUM_POSTS).doc(postId).set({ upvotes, downvotes }, { merge: true });
-    } else {
-      target.upvotes = upvotes;
-      target.downvotes = downvotes;
-    }
-
+    await postRef.set({ upvotes, downvotes }, { merge: true });
     return { upvotes, downvotes, userVote: nextVote };
   },
 
   async reportPost(postId: string, reason: string, userId: string): Promise<{ reported: boolean }> {
     const db = getFirestoreDb();
-    const now = new Date().toISOString();
-
-    if (db) {
-      const postRef = db.collection(COLLECTIONS.FORUM_POSTS).doc(postId);
-      const snap = await postRef.get();
-      if (!snap.exists) throw Errors.notFound('Discussion post not found.');
-      const current = snap.data() as ForumPost;
-      await db.collection(COLLECTIONS.REPORTS).add({
-        targetType: 'forum_post',
-        targetId: postId,
-        reason,
-        reportedBy: userId,
-        createdAt: now,
-      });
-      await postRef.set({ reportCount: current.reportCount + 1 }, { merge: true });
-      return { reported: true };
-    }
-
-    const post = memoryPosts.get(postId);
-    if (!post) throw Errors.notFound('Discussion post not found.');
-    post.reportCount += 1;
+    if (!db) throw Errors.databaseUnavailable('Cloud Firestore is not configured on the server.');
+    const postRef = db.collection(COLLECTIONS.FORUM_POSTS).doc(postId);
+    const snap = await postRef.get();
+    if (!snap.exists) throw Errors.notFound('Discussion post not found.');
+    const current = snap.data() as ForumPost;
+    await db.collection(COLLECTIONS.REPORTS).add({
+      targetType: 'forum_post',
+      targetId: postId,
+      reason,
+      reportedBy: userId,
+      createdAt: new Date().toISOString(),
+    });
+    await postRef.set({ reportCount: current.reportCount + 1 }, { merge: true });
     return { reported: true };
   },
 };
